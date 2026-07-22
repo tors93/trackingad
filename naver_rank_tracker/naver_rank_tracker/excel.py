@@ -48,14 +48,32 @@ class RowResult:
     message: str = ""
 
 
+def _norm(text: object) -> str:
+    """헤더 비교용 정규화: 줄바꿈/연속 공백을 단일 공백으로."""
+    return " ".join(str(text).split()) if text is not None else ""
+
+
 def _header_map(ws, header_row: int) -> dict[str, int]:
-    """헤더 행에서 {열이름: 열번호(1-based)} 매핑을 만든다."""
+    """헤더 행에서 {정규화된 열이름: 열번호(1-based)} 매핑을 만든다."""
     mapping: dict[str, int] = {}
     for col in range(1, ws.max_column + 1):
         value = ws.cell(row=header_row, column=col).value
-        if value is not None:
-            mapping[str(value).strip()] = col
+        if value is not None and _norm(value):
+            mapping[_norm(value)] = col
     return mapping
+
+
+def _resolve_column(header: dict[str, int], name: str) -> Optional[int]:
+    """열 이름을 열번호로 해석한다.
+
+    1) 정규화 후 완전 일치, 2) 실패 시 접두어 일치 순으로 찾는다.
+    (예: "현재" -> 헤더 "현재 2026-07-22" 에 매칭)
+    """
+    key = _norm(name)
+    if key in header:
+        return header[key]
+    matches = [col for hdr, col in header.items() if hdr.startswith(key)]
+    return matches[0] if len(matches) == 1 else None
 
 
 def _clean(value: object) -> str:
@@ -68,13 +86,23 @@ def _clean(value: object) -> str:
     return text
 
 
+def _detect_header_row(ws, cols: "ExcelColumns", scan_rows: int = 15) -> int:
+    """MID/키워드 열 이름이 모두 보이는 첫 행을 헤더 행으로 추정한다."""
+    for row in range(1, min(scan_rows, ws.max_row) + 1):
+        header = _header_map(ws, row)
+        if (_resolve_column(header, cols.mid) is not None
+                and _resolve_column(header, cols.keyword) is not None):
+            return row
+    return 1
+
+
 def update_workbook(
     path: str,
     tracker: RankTracker,
     *,
     sheet: Optional[str] = None,
     columns: Optional[ExcelColumns] = None,
-    header_row: int = 1,
+    header_row: Optional[int] = None,
     max_rank: int = 200,
     db_target_store: bool = False,
     progress: Optional[Callable[[RowResult], None]] = None,
@@ -86,7 +114,7 @@ def update_workbook(
         tracker: 순위 조회에 사용할 RankTracker.
         sheet: 대상 시트 이름. None이면 첫 번째 시트.
         columns: 열 이름 설정. None이면 기본값(MID/키워드/순위).
-        header_row: 헤더가 위치한 행 번호(1-based).
+        header_row: 헤더가 위치한 행 번호(1-based). None이면 자동 감지.
         max_rank: 최대 조회 순위.
         db_target_store: True면 조회 결과를 tracker.db에도 이력 저장.
         progress: 각 행 처리 후 호출되는 콜백(선택).
@@ -98,21 +126,28 @@ def update_workbook(
     wb = load_workbook(path)
     ws = wb[sheet] if sheet else wb.active
 
+    if header_row is None:
+        header_row = _detect_header_row(ws, cols)
+
     header = _header_map(ws, header_row)
+    mid_c = _resolve_column(header, cols.mid)
+    kw_c = _resolve_column(header, cols.keyword)
+    rank_c = _resolve_column(header, cols.rank)
+
     missing = [
-        name for name in (cols.mid, cols.keyword, cols.rank)
-        if name not in header
+        name for name, col in (
+            (cols.mid, mid_c), (cols.keyword, kw_c), (cols.rank, rank_c)
+        ) if col is None
     ]
     if missing:
         raise KeyError(
-            f"시트 '{ws.title}' 에서 다음 열을 찾지 못했습니다: {missing}. "
-            f"실제 헤더: {list(header)}"
+            f"시트 '{ws.title}' 의 {header_row}행에서 다음 열을 찾지 못했습니다: "
+            f"{missing}. 실제 헤더: {list(header)}"
         )
 
-    mid_c = header[cols.mid]
-    kw_c = header[cols.keyword]
-    rank_c = header[cols.rank]
-    checked_c = header.get(cols.checked_at) if cols.checked_at else None
+    checked_c = (
+        _resolve_column(header, cols.checked_at) if cols.checked_at else None
+    )
 
     results: list[RowResult] = []
     now = datetime.now().strftime("%Y-%m-%d %H:%M")

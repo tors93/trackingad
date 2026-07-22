@@ -76,6 +76,34 @@ class TestExcelUpdate(unittest.TestCase):
         self.assertEqual(ws.cell(row=2, column=3).value, 2)
         self.assertEqual(ws.cell(row=3, column=3).value, "미노출")
 
+    def test_auto_header_and_prefix_rank_column(self):
+        # 실제 업로드 파일과 유사한 레이아웃:
+        # 1행 제목, 3행 그룹헤더, 4행 실제 헤더, 순위열 헤더에 줄바꿈+날짜
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "순위추적"
+        ws.append(["네이버 쇼핑 순위추적"])           # 1행 제목
+        ws.append([])                                  # 2행 공백
+        ws.append(["상품 정보", None, None, "순위 스냅샷"])  # 3행 그룹헤더
+        ws.append(["상품명", "MID", "키워드", "현재\n2026-07-22"])  # 4행 헤더
+        ws.append(["상품 A", 1002, "테스트키워드", None])  # 5행 → rank 2
+        wb.save(self.path)
+
+        db = Database(":memory:")
+        tracker = RankTracker(db, FakeScraper(delay=0))
+        # header_row 미지정(자동 감지), rank 열은 접두어 "현재" 로 지정
+        results = update_workbook(
+            self.path, tracker, sheet="순위추적",
+            columns=ExcelColumns(rank="현재"),
+        )
+        db.close()
+
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].status, "ok")
+        self.assertEqual(results[0].rank, 2)
+        ws2 = load_workbook(self.path)["순위추적"]
+        self.assertEqual(ws2.cell(row=5, column=4).value, 2)  # D열=현재
+
     def test_missing_column_raises(self):
         # 순위 열이 없는 시트
         wb = Workbook()

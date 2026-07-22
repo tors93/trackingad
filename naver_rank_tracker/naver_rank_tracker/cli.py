@@ -240,8 +240,8 @@ def build_parser() -> argparse.ArgumentParser:
                          help="순위를 기록할 열 이름")
     p_excel.add_argument("--checked-col", default=None,
                          help="조회시각을 기록할 열 이름 (선택)")
-    p_excel.add_argument("--header-row", type=int, default=1,
-                         help="헤더가 있는 행 번호 (기본 1)")
+    p_excel.add_argument("--header-row", type=int, default=None,
+                         help="헤더가 있는 행 번호 (생략 시 자동 감지)")
     p_excel.add_argument("--db", default=None,
                          help="지정 시 순위 이력을 이 SQLite DB에도 저장")
     p_excel.set_defaults(func=_cmd_excel)

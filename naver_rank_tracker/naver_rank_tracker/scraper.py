@@ -14,21 +14,54 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 from typing import Iterator, Optional
+from urllib.parse import quote
 
 import requests
 
 SEARCH_API = "https://search.shopping.naver.com/api/search/all"
+SEARCH_PAGE = "https://search.shopping.naver.com/search/all"
 
-DEFAULT_HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-        "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-    ),
+# 실제 크롬 브라우저(Windows)와 동일한 User-Agent / Client Hints.
+USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+)
+SEC_CH_UA = '"Chromium";v="122", "Not(A:Brand";v="24", "Google Chrome";v="122"'
+
+# XHR(API) 호출용 헤더 — 실제 페이지의 fetch 요청을 모방한다.
+API_HEADERS = {
+    "User-Agent": USER_AGENT,
     "Accept": "application/json, text/plain, */*",
     "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
-    "Referer": "https://search.shopping.naver.com/search/all",
+    "sec-ch-ua": SEC_CH_UA,
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-platform": '"Windows"',
+    "sec-fetch-dest": "empty",
+    "sec-fetch-mode": "cors",
+    "sec-fetch-site": "same-origin",
     "Connection": "keep-alive",
 }
+
+# HTML 페이지 방문용 헤더 — 쿠키를 얻기 위한 최초 네비게이션.
+PAGE_HEADERS = {
+    "User-Agent": USER_AGENT,
+    "Accept": (
+        "text/html,application/xhtml+xml,application/xml;q=0.9,"
+        "image/avif,image/webp,image/apng,*/*;q=0.8"
+    ),
+    "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
+    "sec-ch-ua": SEC_CH_UA,
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-platform": '"Windows"',
+    "sec-fetch-dest": "document",
+    "sec-fetch-mode": "navigate",
+    "sec-fetch-site": "none",
+    "sec-fetch-user": "?1",
+    "upgrade-insecure-requests": "1",
+}
+
+# 봇 차단 등으로 재시도할 가치가 있는 상태코드.
+RETRYABLE_STATUS = {403, 418, 429, 500, 502, 503}
 
 
 class ScrapeError(RuntimeError):
@@ -107,9 +140,34 @@ class NaverShoppingScraper:
         self.timeout = timeout
         self.max_retries = max_retries
         self.session = session or requests.Session()
-        self.session.headers.update(DEFAULT_HEADERS)
+        self.session.headers.update(API_HEADERS)
+        self._primed_for: Optional[str] = None
+
+    def _referer_for(self, keyword: str) -> str:
+        return f"{SEARCH_PAGE}?query={quote(keyword)}"
+
+    def _prime(self, keyword: str) -> None:
+        """검색 HTML 페이지를 먼저 방문해 세션 쿠키를 확보한다.
+
+        네이버는 쿠키/Referer 없이 API를 직접 호출하면 봇으로 감지하여
+        418 등을 반환하는 경우가 많다. 실제 사용자가 검색 페이지를 연 뒤
+        결과를 불러오는 흐름을 모방한다. 키워드마다 1회만 수행한다.
+        """
+        if self._primed_for == keyword:
+            return
+        try:
+            self.session.get(
+                SEARCH_PAGE,
+                params={"query": keyword},
+                headers=PAGE_HEADERS,
+                timeout=self.timeout,
+            )
+        except requests.RequestException:
+            pass  # 쿠키 확보 실패해도 API 호출은 시도한다.
+        self._primed_for = keyword
 
     def _fetch_page(self, keyword: str, page: int, sort: str) -> dict:
+        self._prime(keyword)
         params = {
             "sort": sort,
             "pagingIndex": page,
@@ -121,29 +179,41 @@ class NaverShoppingScraper:
             "eq": "",
             "xq": "",
         }
-        last_err: Optional[Exception] = None
+        headers = {"Referer": self._referer_for(keyword)}
+        last_err: str = "알 수 없는 오류"
         for attempt in range(1, self.max_retries + 1):
+            if attempt > 1:
+                # 재시도 전 점진적 백오프 후 쿠키를 다시 확보한다.
+                time.sleep(self.delay * (attempt - 1))
+                self._primed_for = None
+                self._prime(keyword)
             try:
                 resp = self.session.get(
-                    SEARCH_API, params=params, timeout=self.timeout
+                    SEARCH_API, params=params, headers=headers,
+                    timeout=self.timeout,
                 )
-                if resp.status_code != 200:
-                    raise ScrapeError(
-                        f"검색 API가 상태코드 {resp.status_code} 를 반환했습니다 "
-                        f"(봇 차단 가능성). keyword={keyword!r} page={page}"
-                    )
+            except requests.RequestException as exc:
+                last_err = f"네트워크 오류: {exc}"
+                continue
+
+            if resp.status_code == 200:
                 try:
                     return resp.json()
-                except ValueError as exc:
-                    raise ScrapeError(
-                        "검색 API 응답을 JSON으로 파싱하지 못했습니다 "
+                except ValueError:
+                    last_err = (
+                        "응답을 JSON으로 파싱하지 못했습니다 "
                         "(차단 페이지가 반환되었을 수 있습니다)."
-                    ) from exc
-            except (requests.RequestException, ScrapeError) as exc:
-                last_err = exc
-                if attempt < self.max_retries:
-                    time.sleep(self.delay * attempt)
-        raise ScrapeError(f"검색 요청에 실패했습니다: {last_err}") from last_err
+                    )
+                    continue
+
+            last_err = (
+                f"상태코드 {resp.status_code} (봇 차단 가능성). "
+                f"keyword={keyword!r} page={page}"
+            )
+            if resp.status_code not in RETRYABLE_STATUS:
+                break
+
+        raise ScrapeError(f"검색 요청에 실패했습니다: {last_err}")
 
     @staticmethod
     def _parse_products(data: dict, start_rank: int) -> list[Product]:

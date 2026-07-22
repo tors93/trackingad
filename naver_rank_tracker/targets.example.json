@@ -1,0 +1,15 @@
+{
+  "targets": [
+    {
+      "label": "무선이어폰 - 우리몰",
+      "keyword": "무선 이어폰",
+      "mall_name": "우리몰",
+      "title_query": "블루투스"
+    },
+    {
+      "label": "캠핑의자 상품ID 매칭",
+      "keyword": "캠핑 의자",
+      "product_id": "82640000000"
+    }
+  ]
+}

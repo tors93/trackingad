@@ -1,0 +1,14 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# 데이터베이스 / 로컬 설정
+*.db
+targets.json
+
+# OS
+.DS_Store

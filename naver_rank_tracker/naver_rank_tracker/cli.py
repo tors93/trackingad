@@ -1,0 +1,170 @@
+"""네이버 쇼핑 순위 추적기 커맨드라인 인터페이스.
+
+사용 예::
+
+    # 한 번 검색해서 순위 확인 (저장 안 함)
+    python -m naver_rank_tracker search "무선 이어폰" --mall "샘플몰"
+
+    # targets.json 에 정의된 대상들을 조회하고 DB에 기록
+    python -m naver_rank_tracker track --config targets.json
+
+    # 특정 대상의 순위 이력 보기
+    python -m naver_rank_tracker history --db naver_ranks.db --target 1
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from tabulate import tabulate
+
+from .database import Database
+from .scraper import NaverShoppingScraper, ScrapeError
+from .tracker import RankTracker, TrackTarget
+
+
+def _load_targets(config_path: str) -> list[TrackTarget]:
+    data = json.loads(Path(config_path).read_text(encoding="utf-8"))
+    items = data.get("targets", data) if isinstance(data, dict) else data
+    targets = []
+    for item in items:
+        targets.append(
+            TrackTarget(
+                label=item.get("label") or item["keyword"],
+                keyword=item["keyword"],
+                mall_name=item.get("mall_name"),
+                product_id=item.get("product_id"),
+                title_query=item.get("title_query"),
+            )
+        )
+    return targets
+
+
+def _cmd_search(args: argparse.Namespace) -> int:
+    scraper = NaverShoppingScraper(delay=args.delay)
+    try:
+        products = scraper.search(args.keyword, max_rank=args.max_rank)
+    except ScrapeError as exc:
+        print(f"[오류] {exc}", file=sys.stderr)
+        return 1
+
+    if args.mall or args.title:
+        target = TrackTarget(
+            label=args.keyword,
+            keyword=args.keyword,
+            mall_name=args.mall,
+            title_query=args.title,
+        )
+        products = [p for p in products if target.matches(p)]
+
+    if not products:
+        print("검색 결과가 없습니다 (또는 조건에 맞는 상품이 없습니다).")
+        return 0
+
+    rows = [
+        (p.rank, p.title[:40], p.mall_name,
+         f"{p.price:,}" if p.price else "-")
+        for p in products[: args.limit]
+    ]
+    print(tabulate(rows, headers=["순위", "상품명", "몰", "가격"]))
+    return 0
+
+
+def _cmd_track(args: argparse.Namespace) -> int:
+    targets = _load_targets(args.config)
+    if not targets:
+        print("추적 대상이 없습니다. config 파일을 확인하세요.", file=sys.stderr)
+        return 1
+
+    scraper = NaverShoppingScraper(delay=args.delay)
+    with Database(args.db) as db:
+        tracker = RankTracker(db, scraper)
+        rows = []
+        for target in targets:
+            try:
+                result = tracker.check_and_store(target, max_rank=args.max_rank)
+            except ScrapeError as exc:
+                print(f"[오류] {target.label}: {exc}", file=sys.stderr)
+                rows.append((target.label, target.keyword, "조회실패", "-"))
+                continue
+            rank = str(result.rank) if result.found else "미노출"
+            page = str(result.page) if result.found else "-"
+            rows.append((target.label, target.keyword, rank, page))
+    print(tabulate(rows, headers=["라벨", "키워드", "순위", "페이지"]))
+    return 0
+
+
+def _cmd_history(args: argparse.Namespace) -> int:
+    with Database(args.db) as db:
+        if args.target is None:
+            rows = [
+                (r["target_id"], r["label"], r["keyword"],
+                 r["rank"] if r["rank"] is not None else "미노출",
+                 r["checked_at"] or "-")
+                for r in db.latest_ranks()
+            ]
+            print(tabulate(
+                rows, headers=["ID", "라벨", "키워드", "최근순위", "조회시각"]
+            ))
+        else:
+            target = db.get_target(args.target)
+            if not target:
+                print(f"대상 ID {args.target} 을 찾을 수 없습니다.", file=sys.stderr)
+                return 1
+            print(f"# {target['label']} ({target['keyword']})")
+            rows = [
+                (r["checked_at"],
+                 r["rank"] if r["rank"] is not None else "미노출",
+                 r["page"] or "-", r["matched_title"] or "-")
+                for r in db.history(args.target, limit=args.limit)
+            ]
+            print(tabulate(
+                rows, headers=["조회시각", "순위", "페이지", "상품명"]
+            ))
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="naver_rank_tracker",
+        description="네이버 쇼핑 키워드 순위 추적기",
+    )
+    parser.add_argument("--delay", type=float, default=1.5,
+                        help="요청 간 지연(초). 기본 1.5")
+    parser.add_argument("--max-rank", type=int, default=200,
+                        help="최대 조회 순위. 기본 200")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_search = sub.add_parser("search", help="키워드로 검색 결과/순위 조회")
+    p_search.add_argument("keyword")
+    p_search.add_argument("--mall", help="몰명으로 필터")
+    p_search.add_argument("--title", help="상품명 키워드로 필터")
+    p_search.add_argument("--limit", type=int, default=40,
+                          help="출력할 최대 행 수")
+    p_search.set_defaults(func=_cmd_search)
+
+    p_track = sub.add_parser("track", help="config의 대상들을 조회하고 DB에 기록")
+    p_track.add_argument("--config", required=True, help="targets.json 경로")
+    p_track.add_argument("--db", default="naver_ranks.db")
+    p_track.set_defaults(func=_cmd_track)
+
+    p_hist = sub.add_parser("history", help="저장된 순위 이력 조회")
+    p_hist.add_argument("--db", default="naver_ranks.db")
+    p_hist.add_argument("--target", type=int, help="대상 ID (생략 시 전체 요약)")
+    p_hist.add_argument("--limit", type=int, default=30)
+    p_hist.set_defaults(func=_cmd_history)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

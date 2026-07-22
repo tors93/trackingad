@@ -1,0 +1,118 @@
+# 네이버 쇼핑 순위 추적기 (Naver Rank Tracker)
+
+특정 키워드로 **네이버 쇼핑**을 검색하여 원하는 상품의 노출 순위를
+추적하고, 그 이력을 SQLite 데이터베이스에 저장하는 Python 도구입니다.
+
+- 키워드 검색 결과에서 광고 상품을 제외한 **실제 노출 순위** 계산
+- **몰명 / 상품ID / 상품명 키워드** 조합으로 대상 상품 매칭
+- 조회할 때마다 순위를 **이력으로 저장** → 순위 변화 추적
+- 네트워크 없이 도는 단위 테스트 포함
+
+> ⚠️ 이 도구는 네이버 쇼핑 검색 페이지가 내부적으로 사용하는 API를
+> 호출합니다(공식 OpenAPI 아님). 과도한 요청은 봇으로 감지되어 차단될
+> 수 있으니 `--delay` 값을 충분히 두고 사용하세요.
+
+## 설치
+
+```bash
+cd naver_rank_tracker
+python3 -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+```
+
+## 사용법
+
+### 1. 키워드로 바로 순위/결과 조회 (저장 안 함)
+
+```bash
+# 상위 결과 표로 출력
+python -m naver_rank_tracker search "무선 이어폰" --limit 10
+
+# 특정 몰 / 상품명으로 필터링
+python -m naver_rank_tracker search "무선 이어폰" --mall "우리몰" --title "블루투스"
+```
+
+### 2. 여러 대상을 한 번에 추적하고 DB에 기록
+
+`targets.json` 파일을 만듭니다 (`targets.example.json` 참고):
+
+```json
+{
+  "targets": [
+    {
+      "label": "무선이어폰 - 우리몰",
+      "keyword": "무선 이어폰",
+      "mall_name": "우리몰",
+      "title_query": "블루투스"
+    },
+    {
+      "label": "캠핑의자 상품ID 매칭",
+      "keyword": "캠핑 의자",
+      "product_id": "82640000000"
+    }
+  ]
+}
+```
+
+```bash
+python -m naver_rank_tracker track --config targets.json --db naver_ranks.db
+```
+
+각 대상의 현재 순위가 출력되고, 결과가 `naver_ranks.db` 에 기록됩니다.
+
+### 3. 저장된 순위 이력 조회
+
+```bash
+# 전체 대상의 최근 순위 요약
+python -m naver_rank_tracker history --db naver_ranks.db
+
+# 특정 대상(ID)의 순위 변화 이력
+python -m naver_rank_tracker history --db naver_ranks.db --target 1
+```
+
+### 정기 추적 (cron 예시)
+
+```bash
+# 매일 오전 9시에 순위 조회 후 기록
+0 9 * * * cd /path/to/naver_rank_tracker && .venv/bin/python -m naver_rank_tracker track --config targets.json --db naver_ranks.db >> track.log 2>&1
+```
+
+## 매칭 규칙
+
+`mall_name`, `product_id`, `title_query` 중 **지정한 조건을 모두** 만족하는
+검색 결과의 **첫 번째** 상품을 대상으로 봅니다 (최소 1개 조건 필수).
+
+| 필드 | 설명 | 매칭 방식 |
+|------|------|-----------|
+| `mall_name` | 판매처(몰) 이름 | 부분 일치(대소문자 무시) |
+| `product_id` | 네이버 상품 ID(nvMid) | 완전 일치 |
+| `title_query` | 상품명 키워드 | 모든 단어 포함(부분 일치) |
+
+## 프로젝트 구조
+
+```
+naver_rank_tracker/
+├── naver_rank_tracker/
+│   ├── scraper.py     # 네이버 쇼핑 검색 결과 수집
+│   ├── database.py    # SQLite 저장 계층
+│   ├── tracker.py     # 매칭 + 순위 산출 + 저장 오케스트레이션
+│   ├── cli.py         # 커맨드라인 인터페이스
+│   └── __main__.py    # python -m 실행 진입점
+├── tests/             # 단위 테스트 (네트워크 불필요)
+├── targets.example.json
+├── requirements.txt
+└── README.md
+```
+
+## 테스트
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+## 참고
+
+- 검색 API가 403/차단 페이지를 반환하면 `[오류] ...` 메시지가 출력됩니다.
+  IP 차단, 요청 빈도 과다, 헤더 변경 등이 원인일 수 있습니다.
+- 순위는 광고 상품을 제외한 자연 검색 결과 기준입니다.

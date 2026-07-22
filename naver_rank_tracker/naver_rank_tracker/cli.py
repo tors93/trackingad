@@ -178,6 +178,7 @@ def _cmd_excel(args: argparse.Namespace) -> int:
                 header_row=args.header_row,
                 max_rank=args.max_rank,
                 db_target_store=bool(args.db),
+                limit=args.limit,
                 progress=_progress,
             )
         except (KeyError, FileNotFoundError) as exc:
@@ -244,6 +245,8 @@ def build_parser() -> argparse.ArgumentParser:
                          help="헤더가 있는 행 번호 (생략 시 자동 감지)")
     p_excel.add_argument("--db", default=None,
                          help="지정 시 순위 이력을 이 SQLite DB에도 저장")
+    p_excel.add_argument("--limit", type=int, default=None,
+                         help="처리할 최대 행 수 (예: 1이면 최상단 1개만 테스트)")
     p_excel.set_defaults(func=_cmd_excel)
 
     return parser

@@ -94,6 +94,13 @@ python -m naver_rank_tracker excel "네이버쇼핑_순위추적.xlsx" \
 | `--checked-col` | 조회시각을 기록할 열 이름(선택) | 없음 |
 | `--header-row` | 헤더가 있는 행 번호 | 자동 감지 |
 | `--db` | 지정 시 순위 이력을 SQLite에도 저장 | 없음 |
+| `--limit` | 처리할 최대 행 수 (예: `1` 이면 최상단 1개만 테스트) | 전체 |
+
+```bash
+# 최상단 1개 키워드만 조회해서 동작 테스트
+python -m naver_rank_tracker --delay 25 excel "네이버쇼핑_순위추적.xlsx" \
+    --rank-col 현재 --limit 1
+```
 
 ```bash
 # 조회시각도 함께 기록하고, 이력을 DB에도 남기기

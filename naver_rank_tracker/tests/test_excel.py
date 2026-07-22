@@ -104,6 +104,22 @@ class TestExcelUpdate(unittest.TestCase):
         ws2 = load_workbook(self.path)["순위추적"]
         self.assertEqual(ws2.cell(row=5, column=4).value, 2)  # D열=현재
 
+    def test_limit_processes_only_first(self):
+        db = Database(":memory:")
+        tracker = RankTracker(db, FakeScraper(delay=0))
+        results = update_workbook(
+            self.path, tracker, sheet="순위추적",
+            columns=ExcelColumns(), max_rank=50, limit=1,
+        )
+        db.close()
+        # 첫 유효 행(행2)만 처리되어야 한다.
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].row, 2)
+        self.assertEqual(results[0].rank, 2)
+        # 나머지 행은 건드리지 않음 (행3 순위 열은 비어 있음)
+        ws = load_workbook(self.path)["순위추적"]
+        self.assertIsNone(ws.cell(row=3, column=3).value)
+
     def test_missing_column_raises(self):
         # 순위 열이 없는 시트
         wb = Workbook()

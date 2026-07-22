@@ -105,6 +105,7 @@ def update_workbook(
     header_row: Optional[int] = None,
     max_rank: int = 200,
     db_target_store: bool = False,
+    limit: Optional[int] = None,
     progress: Optional[Callable[[RowResult], None]] = None,
 ) -> list[RowResult]:
     """워크북을 읽어 순위를 채우고 저장한다.
@@ -117,6 +118,7 @@ def update_workbook(
         header_row: 헤더가 위치한 행 번호(1-based). None이면 자동 감지.
         max_rank: 최대 조회 순위.
         db_target_store: True면 조회 결과를 tracker.db에도 이력 저장.
+        limit: 처리할 최대 데이터 행 수(선택). 예: 1이면 첫 대상만 처리.
         progress: 각 행 처리 후 호출되는 콜백(선택).
 
     Returns:
@@ -150,6 +152,7 @@ def update_workbook(
     )
 
     results: list[RowResult] = []
+    processed = 0  # 실제 순위 조회를 시도한 행 수 (limit 기준)
     now = datetime.now().strftime("%Y-%m-%d %H:%M")
 
     for row in range(header_row + 1, ws.max_row + 1):
@@ -179,6 +182,9 @@ def update_workbook(
             results.append(res)
             if progress:
                 progress(res)
+            processed += 1
+            if limit and processed >= limit:
+                break
             continue
 
         if rr.found:
@@ -195,6 +201,9 @@ def update_workbook(
         results.append(res)
         if progress:
             progress(res)
+        processed += 1
+        if limit and processed >= limit:
+            break
 
     wb.save(path)
     return results

@@ -62,7 +62,41 @@ python -m naver_rank_tracker track --config targets.json --db naver_ranks.db
 
 각 대상의 현재 순위가 출력되고, 결과가 `naver_ranks.db` 에 기록됩니다.
 
-### 3. 저장된 순위 이력 조회
+### 3. 엑셀 시트에 현재 순위 채워넣기
+
+`MID`, `키워드`, `순위` 열이 있는 `.xlsx` 파일(예: `네이버쇼핑_순위추적.xlsx`,
+시트명 `순위추적`)을 읽어, 각 행의 **MID(상품ID) 정확 매칭**으로 현재 순위를
+조회하고 `순위` 열에 채워 **원본 파일에 저장**합니다.
+
+```bash
+python -m naver_rank_tracker excel "네이버쇼핑_순위추적.xlsx" --sheet 순위추적
+```
+
+- 검색 결과 안에서 MID가 일치하는 상품의 순위를 기록합니다.
+- 지정 범위(`--max-rank`, 기본 200위) 안에 없으면 `미노출` 로 기록합니다.
+- MID나 키워드가 비어 있는 행은 건너뜁니다.
+
+옵션:
+
+| 옵션 | 설명 | 기본값 |
+|------|------|--------|
+| `--sheet` | 대상 시트 이름 | `순위추적` |
+| `--mid-col` | MID 열 이름 | `MID` |
+| `--keyword-col` | 키워드 열 이름 | `키워드` |
+| `--rank-col` | 순위를 기록할 열 이름 | `순위` |
+| `--checked-col` | 조회시각을 기록할 열 이름(선택) | 없음 |
+| `--header-row` | 헤더가 있는 행 번호 | `1` |
+| `--db` | 지정 시 순위 이력을 SQLite에도 저장 | 없음 |
+
+```bash
+# 조회시각도 함께 기록하고, 이력을 DB에도 남기기
+python -m naver_rank_tracker --delay 25 excel "네이버쇼핑_순위추적.xlsx" \
+    --sheet 순위추적 --checked-col 조회일시 --db naver_ranks.db
+```
+
+> 💡 이 명령은 **네이버 접속이 가능한 로컬 PC**에서 실행해야 합니다.
+
+### 4. 저장된 순위 이력 조회
 
 ```bash
 # 전체 대상의 최근 순위 요약

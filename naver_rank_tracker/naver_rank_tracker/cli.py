@@ -22,6 +22,7 @@ from pathlib import Path
 from tabulate import tabulate
 
 from .database import Database
+from .excel import ExcelColumns, update_workbook
 from .scraper import NaverShoppingScraper, ScrapeError
 from .tracker import RankTracker, TrackTarget
 
@@ -143,6 +144,61 @@ def _cmd_history(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_excel(args: argparse.Namespace) -> int:
+    scraper = NaverShoppingScraper(delay=args.delay)
+    columns = ExcelColumns(
+        mid=args.mid_col,
+        keyword=args.keyword_col,
+        rank=args.rank_col,
+        checked_at=args.checked_col,
+    )
+
+    def _progress(res) -> None:
+        if res.status == "ok":
+            state = f"{res.rank}위"
+        elif res.status == "not_found":
+            state = "미노출"
+        elif res.status == "skipped":
+            state = f"건너뜀 ({res.message})"
+        else:
+            state = f"오류 ({res.message})"
+        print(f"  행 {res.row}: [{res.keyword}] MID={res.mid} → {state}")
+
+    db_ctx = Database(args.db) if args.db else None
+    try:
+        tracker = RankTracker(
+            db_ctx if db_ctx else Database(":memory:"), scraper
+        )
+        try:
+            results = update_workbook(
+                args.path,
+                tracker,
+                sheet=args.sheet,
+                columns=columns,
+                header_row=args.header_row,
+                max_rank=args.max_rank,
+                db_target_store=bool(args.db),
+                progress=_progress,
+            )
+        except (KeyError, FileNotFoundError) as exc:
+            print(f"[오류] {exc}", file=sys.stderr)
+            return 1
+    finally:
+        if db_ctx:
+            db_ctx.close()
+
+    ok = sum(1 for r in results if r.status == "ok")
+    nf = sum(1 for r in results if r.status == "not_found")
+    err = sum(1 for r in results if r.status == "error")
+    skip = sum(1 for r in results if r.status == "skipped")
+    print(
+        f"\n완료: 총 {len(results)}행 처리 "
+        f"(순위확인 {ok} / 미노출 {nf} / 조회실패 {err} / 건너뜀 {skip})"
+    )
+    print(f"저장됨: {args.path}")
+    return 1 if err else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="naver_rank_tracker",
@@ -172,6 +228,23 @@ def build_parser() -> argparse.ArgumentParser:
     p_hist.add_argument("--target", type=int, help="대상 ID (생략 시 전체 요약)")
     p_hist.add_argument("--limit", type=int, default=30)
     p_hist.set_defaults(func=_cmd_history)
+
+    p_excel = sub.add_parser(
+        "excel", help="엑셀 순위추적 시트를 읽어 순위를 채워 저장")
+    p_excel.add_argument("path", help="대상 .xlsx 파일 경로")
+    p_excel.add_argument("--sheet", default="순위추적",
+                         help="대상 시트 이름 (기본: 순위추적)")
+    p_excel.add_argument("--mid-col", default="MID", help="MID 열 이름")
+    p_excel.add_argument("--keyword-col", default="키워드", help="키워드 열 이름")
+    p_excel.add_argument("--rank-col", default="순위",
+                         help="순위를 기록할 열 이름")
+    p_excel.add_argument("--checked-col", default=None,
+                         help="조회시각을 기록할 열 이름 (선택)")
+    p_excel.add_argument("--header-row", type=int, default=1,
+                         help="헤더가 있는 행 번호 (기본 1)")
+    p_excel.add_argument("--db", default=None,
+                         help="지정 시 순위 이력을 이 SQLite DB에도 저장")
+    p_excel.set_defaults(func=_cmd_excel)
 
     return parser
 

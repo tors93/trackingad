@@ -88,7 +88,7 @@ class NaverShoppingScraper:
         self,
         *,
         page_size: int = 40,
-        delay: float = 1.5,
+        delay: float = 20.0,
         timeout: float = 10.0,
         max_retries: int = 3,
         session: Optional[requests.Session] = None,
@@ -97,7 +97,7 @@ class NaverShoppingScraper:
 
         Args:
             page_size: 한 번에 가져올 상품 수 (네이버 최대 80).
-            delay: 페이지 요청 사이의 지연(초). 봇 차단 완화용.
+            delay: 페이지 요청 사이의 지연(초). 봇 차단 완화용. 기본 20초.
             timeout: 개별 HTTP 요청 타임아웃(초).
             max_retries: 요청 실패 시 재시도 횟수.
             session: 재사용할 requests 세션(선택).

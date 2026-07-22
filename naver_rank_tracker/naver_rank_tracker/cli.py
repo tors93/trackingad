@@ -26,6 +26,22 @@ from .scraper import NaverShoppingScraper, ScrapeError
 from .tracker import RankTracker, TrackTarget
 
 
+MIN_DELAY = 20.0
+
+
+def _delay_arg(value: str) -> float:
+    """--delay 값을 검증한다. 봇 차단 방지를 위해 최소 20초를 강제한다."""
+    try:
+        delay = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"숫자가 아닙니다: {value!r}")
+    if delay < MIN_DELAY:
+        raise argparse.ArgumentTypeError(
+            f"--delay 는 최소 {MIN_DELAY:g}초 이상이어야 합니다 (입력값: {delay:g})."
+        )
+    return delay
+
+
 def _load_targets(config_path: str) -> list[TrackTarget]:
     data = json.loads(Path(config_path).read_text(encoding="utf-8"))
     items = data.get("targets", data) if isinstance(data, dict) else data
@@ -132,8 +148,8 @@ def build_parser() -> argparse.ArgumentParser:
         prog="naver_rank_tracker",
         description="네이버 쇼핑 키워드 순위 추적기",
     )
-    parser.add_argument("--delay", type=float, default=1.5,
-                        help="요청 간 지연(초). 기본 1.5")
+    parser.add_argument("--delay", type=_delay_arg, default=20.0,
+                        help="요청 간 지연(초). 봇 차단 방지를 위해 최소 20초. 기본 20")
     parser.add_argument("--max-rank", type=int, default=200,
                         help="최대 조회 순위. 기본 200")
     sub = parser.add_subparsers(dest="command", required=True)
